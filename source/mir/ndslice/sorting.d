@@ -643,6 +643,111 @@ template transitionIndex(alias test = "a < b")
         alias transitionIndex = .transitionIndex!(naryFun!test);
 }
 
+private auto ref selectAxis(size_t d, S, Index)(S slice, Index index)
+{
+    import std.meta : Repeat;
+    // Select all preceding dimensions. Trailing dimensions are implicit.
+    Repeat!(d, typeof(slice.opSlice!0(0, 0))) prefix;
+    foreach (i, ref range; prefix)
+        range = slice.opSlice!i(0, slice.length!i);
+    return slice.labeled[prefix, index];
+}
+
+/++
+Search labels sorted along dimension d with the given strict ordering.
+Returns a shared view of the prefix strictly before key.
+Use $(D slice.label!d.transitionIndex!less(key)) for the insertion position.
++/
+auto lowerBound(size_t d, alias less = "a < b", S, Key)(S slice, scope const Key key)
+    if (isSlice!S && d < S.L)
+{
+    auto end = slice.label!d.transitionIndex!less(key);
+    return selectAxis!d(slice, slice.opSlice!d(0, end));
+}
+
+private size_t labelEnd(alias less, V, Key)(V labels, scope const Key key)
+{
+    import mir.functional : naryFun;
+    // Count the prefix for which key does not precede the label.
+    return labels.transitionIndex!((a, b) => !naryFun!less(b, a))(key);
+}
+
+/// Return the suffix of the sorted slice with labels strictly after key.
+auto upperBound(size_t d, alias less = "a < b", S, Key)(S slice, scope const Key key)
+    if (isSlice!S && d < S.L)
+{
+    auto begin = labelEnd!less(slice.label!d, key);
+    return selectAxis!d(slice, slice.opSlice!d(begin, slice.length!d));
+}
+
+/// Return all entries with labels equivalent to key in the sorted slice.
+auto equalLabels(size_t d, alias less = "a < b", S, Key)(S slice, scope const Key key)
+    if (isSlice!S && d < S.L)
+{
+    auto begin = slice.label!d.transitionIndex!less(key);
+    auto end = labelEnd!less(slice.label!d, key);
+    return selectAxis!d(slice, slice.opSlice!d(begin, end));
+}
+
+/++
+Select the first matching element or subslice by sorted label.
+A missing key throws. Use $(D equalLabels) for a possibly empty view.
++/
+auto ref atLabel(size_t d, alias less = "a < b", S, Key)(S slice, scope const Key key)
+    if (isSlice!S && d < S.L)
+{
+    import mir.exception : enforce;
+    import mir.functional : naryFun;
+    auto labels = slice.label!d;
+    auto position = labels.transitionIndex!less(key);
+    enforce!"ndslice: label not found"(
+        position < labels.length && !naryFun!less(key, labels[position]));
+    return selectAxis!d(slice, position);
+}
+
+version(mir_ndslice_test)
+@safe pure unittest
+{
+    import mir.ndslice.allocation : slice;
+
+    auto a = slice!(int, int, string)(3, 4);
+    a.label!0[] = [10, 20, 30];
+    a.label!1[] = ["A", "B", "B", "D"];
+    a[1, 1] = 42;
+    assert(a.atLabel!0(20)[1] == 42);
+    auto col = a.atLabel!1("B");
+    assert(col.label[1] == 20 && col[1] == 42);
+    col[1] = 7;
+    assert(a[1, 1] == 7);
+    assert(a.lowerBound!1("B").label!1 == ["A"]);
+    assert(a.upperBound!1("B").label!1 == ["D"]);
+    assert(a.equalLabels!1("B").label!1 == ["B", "B"]);
+    assert(a.equalLabels!0(15).empty);
+    assert(a.lowerBound!0(10).empty && a.upperBound!0(30).empty);
+    const c = a;
+    assert(c.atLabel!0(20)[1] == 7);
+
+    auto v = slice!(int, int)(3);
+    v.label[] = [5, 3, 1];
+    v.atLabel!(0, "a > b")(3) = 8;
+    assert(v[1] == 8);
+    assert(v.lowerBound!(0, "a > b")(3).label[0] == 5);
+    auto e = slice!(int, int)(0);
+    assert(e.equalLabels!0(1).empty);
+    version (D_Exceptions)
+    {
+        bool missing;
+        try a.atLabel!0(15);
+        catch (Exception) missing = true;
+        assert(missing);
+
+        missing = false;
+        try e.atLabel!0(1);
+        catch (Exception) missing = true;
+        assert(missing);
+    }
+}
+
 ///
 version(mir_ndslice_test)
 @safe pure unittest
