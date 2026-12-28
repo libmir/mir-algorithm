@@ -2752,15 +2752,16 @@ template map(fun...)
                 ndslice or an input range with each fun applied to all the elements. If there is more than one
                 fun, the element type will be `Tuple` containing one element for each fun.
             +/
-            auto map(Iterator, size_t N, SliceKind kind)
-                (Slice!(Iterator, N, kind) slice)
+            auto map(Iterator, size_t N, SliceKind kind, Labels...)
+                (Slice!(Iterator, N, kind, Labels) slice)
             {
                 import core.lifetime: move;
                 alias MIterator = typeof(_mapIterator!f(slice._iterator));
                 import mir.ndslice.traits: isIterator;
                 alias testIter = typeof(MIterator.init[0]);
                 static assert(isIterator!MIterator, "mir.ndslice.map: probably the lambda function contains a compile time bug.");
-                return Slice!(MIterator, N, kind)(slice._structure, _mapIterator!f(slice._iterator.move));
+                return Slice!(MIterator, N, kind, Labels)(
+                    slice._structure, _mapIterator!f(slice._iterator.move), slice._labels);
             }
 
             /// ditto
@@ -3045,15 +3046,15 @@ See_Also:
     $(LREF pairwise), $(LREF subSlices), $(LREF slide), $(LREF zip),
     $(HTTP en.wikipedia.org/wiki/Map_(higher-order_function), Map (higher-order function))
 +/
-@fmamath auto vmap(Iterator, size_t N, SliceKind kind, Callable)
+@fmamath auto vmap(Iterator, size_t N, SliceKind kind, Callable, Labels...)
     (
-        Slice!(Iterator, N, kind) slice,
+        Slice!(Iterator, N, kind, Labels) slice,
         Callable callable,
     )
 {
     import core.lifetime: move;
     alias It = VmapIterator!(Iterator, Callable);
-    return Slice!(It, N, kind)(slice._structure, It(slice._iterator.move, callable.move));
+    return Slice!(It, N, kind, Labels)(slice._structure, It(slice._iterator.move, callable.move), slice._labels);
 }
 
 /// ditto
@@ -3069,6 +3070,41 @@ auto vmap(T, Callable)(T withAsSlice, Callable callable)
 {
     import core.lifetime: move;
     return vmap(withAsSlice.asSlice, callable.move);
+}
+
+version(mir_ndslice_test)
+@safe pure nothrow unittest
+{
+    import mir.ndslice.allocation : slice;
+
+    auto a = slice!(int, int, string)(2, 3).universal;
+    a.label!0[] = [10, 20];
+    a.label!1[] = ["A", "B", "C"];
+    a[1, 2] = 6;
+    auto m = a.map!(x => x * 2);
+    static assert(m.kind == Universal && m.L == 2);
+    assert(m.strides == a.strides);
+    assert(m[1, 2] == 12);
+    assert(m.label!1[2] == "C");
+    m.label[0] = 11;
+    assert(a.label[0] == 11);
+    auto v = a.vmap((int x) => x + 1);
+    assert(v.label[1] == 20);
+    assert(v[1, 2] == 7);
+    auto d = a.as!double;
+    assert(d[1, 2] == 6);
+    assert(d.label!1[2] == "C");
+    auto c = a.as!(const int);
+    static assert(is(typeof(c.label[0]) == int));
+    static assert(!__traits(compiles, c[0, 0] = 1));
+
+    static struct Item { int value; }
+    auto b = slice!(Item, int)(2);
+    b.label[1] = 3;
+    auto field = b.member!"value";
+    field[1] = 7;
+    assert(b[1].value == 7);
+    assert(field.label[1] == 3);
 }
 
 ///
@@ -3663,13 +3699,19 @@ See_also: $(LREF map), $(LREF vmap)
 template as(T)
 {
     ///
-    @fmamath auto as(Iterator, size_t N, SliceKind kind)(Slice!(Iterator, N, kind) slice)
+    @fmamath auto as(Iterator, size_t N, SliceKind kind, Labels...)(Slice!(Iterator, N, kind, Labels) slice)
     {
         static if (is(slice.DeepElement == T))
             return slice;
         else
         static if (is(Iterator : T*))
-            return slice.toConst;
+        {
+            // as changes the value type only. toConst would also qualify the labels.
+            static if (Labels.length)
+                return Slice!(T*, N, kind, Labels)(slice._structure, slice._iterator, slice._labels);
+            else
+                return slice.toConst;
+        }
         else
         {
             import core.lifetime: move;
@@ -5820,9 +5862,10 @@ template member(string name)
     Returns:
         lazy n-dimensional slice of the same shape
     +/
-    Slice!(MemberIterator!(Iterator, name), N, kind) member(Iterator, size_t N, SliceKind kind)(Slice!(Iterator, N, kind) slice)
+    Slice!(MemberIterator!(Iterator, name), N, kind, Labels)
+        member(Iterator, size_t N, SliceKind kind, Labels...)(Slice!(Iterator, N, kind, Labels) slice)
     {
-        return typeof(return)(slice._structure, MemberIterator!(Iterator, name)(slice._iterator));
+        return typeof(return)(slice._structure, MemberIterator!(Iterator, name)(slice._iterator), slice._labels);
     }
 
     /// ditto
