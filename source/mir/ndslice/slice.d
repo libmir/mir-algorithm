@@ -1669,6 +1669,9 @@ public:
     {
         assert(_lengths[dimension], __FUNCTION__ ~ ": length!" ~ dimension.stringof ~ " should be greater than 0.");
         _lengths[dimension]--;
+        // Labels advance by position, independently of the data stride.
+        static if (dimension < L)
+            ++_labels[dimension];
         static if ((kind == Contiguous || kind == Canonical) && dimension + 1 == N)
             ++_iterator;
         else
@@ -1694,6 +1697,8 @@ public:
             __FUNCTION__ ~ ": n should be less than or equal to length!" ~ dimension.stringof);
         _lengths[dimension] -= n;
         _iterator += _stride!dimension * n;
+        static if (dimension < L)
+            _labels[dimension] += n;
     }
 
     ///ditto
@@ -4015,6 +4020,60 @@ version(mir_ndslice_test) @safe unittest
     a[1, 2] = 3;
     b[] = a;
     assert(a == b);
+}
+
+version(mir_ndslice_test)
+@safe pure nothrow unittest
+{
+    import mir.ndslice.allocation : slice;
+    import mir.ndslice.topology : canonical, universal, dropBorders;
+
+    auto matrix = slice!(double, int, string)(3, 4);
+    matrix.label!0[] = [10, 20, 30];
+    matrix.label!1[] = ["A", "B", "C", "D"];
+    matrix[1, 2] = 12;
+
+    auto rows = matrix;
+    rows.popFront;
+    assert(rows[0, 2] == 12);
+    assert(rows.label!0 == [20, 30]);
+    assert(rows.label!1[2] == "C");
+    rows.popBack;
+    assert(rows.label!0 == [20]);
+    assert(matrix.label!0[0] == 10);
+
+    auto clamped = matrix;
+    clamped.popFrontN(1);
+    assert(clamped.label == [20, 30]);
+
+    auto columns = matrix.canonical;
+    columns.popFrontExactly!1(0);
+    assert(columns.label!1[0] == "A");
+    columns.popFrontExactly!1(2);
+    columns.popBackExactly!1(1);
+    assert(columns.label!1 == ["C"]);
+    assert(columns[1, 0] == 12);
+    columns.popFrontN!1(4);
+    assert(columns.label!1.empty);
+
+    auto interior = matrix.universal;
+    interior.popFrontAll;
+    interior.popBackAll;
+    assert(interior.label!0 == [20]);
+    assert(interior.label!1 == ["B", "C"]);
+    assert(interior[0, 1] == 12);
+    auto cropped = matrix.dropBorders;
+    assert(cropped.label!0 == interior.label!0);
+    assert(cropped.label!1 == interior.label!1);
+    interior.popBackN(5);
+    assert(interior.label!0.empty);
+
+    auto rowLabeled = slice!(int, int)(2, 3).universal;
+    rowLabeled.label[] = [1, 2];
+    rowLabeled.popFront!1;
+    assert(rowLabeled.label == [1, 2]);
+    rowLabeled.popFrontExactly(2);
+    assert(rowLabeled.label.empty);
 }
 
 version(mir_ndslice_test)
