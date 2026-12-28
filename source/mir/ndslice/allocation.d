@@ -311,9 +311,27 @@ template slice(Args...)
             emplaceRef(e, init);
         auto ret = typeof(return)(lengths, len == 0 ? null : (()@trusted=>cast(T*)arr.ptr)());
         foreach (i, L; LabelTypes) // static
-            ret._labels[i] = (()@trusted=>new L[shape[i]].ptr)();
+            ret._labels[i] = (()@trusted=>new L[lengths[i]].ptr)();
         return ret;
     }
+}
+
+version(mir_ndslice_test)
+@safe pure nothrow unittest
+{
+    size_t[2] dims = [2, 3];
+    auto a = slice!(double, int, string)(dims, 7.0);
+    assert(a.shape == dims);
+    assert(a[0, 0] == 7 && a[1, 2] == 7);
+    assert(a.label!0.length == 2);
+    assert(a.label!1.length == 3);
+    a.label!1[2] = "C";
+    assert(a.label!1[2] == "C");
+
+    dims[1] = 0;
+    auto b = slice!(int, int)(dims, 42);
+    assert(b.elementCount == 0);
+    assert(b.label.length == 2);
 }
 
 ///
