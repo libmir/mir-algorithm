@@ -211,6 +211,87 @@ template sort(alias less = "a < b")
         alias sort = .sort!(naryFun!less);
 }
 
+/++
+Sort a slice in place along dimension d by its labels. Equal labels may
+change order. Each position must refer to distinct writable storage and
+labels must not overlap the data or other labels.
+Vectors are sorted together with their labels. Higher ranks use a temporary
+array of indices proportional to the selected length.
++/
+S sortByLabel(size_t d, alias less = "a < b", S)(S slice)
+    if (isSlice!S && d < S.L)
+{
+    import mir.algorithm.iteration : each;
+    import mir.functional : naryFun;
+    import mir.ndslice.allocation : rcslice;
+    import mir.ndslice.topology : iota, universal, zip;
+    import mir.utility : swap;
+    alias before = naryFun!less;
+
+    auto keys = slice.label!d;
+    if (keys.length < 2)
+        return slice;
+    static if (S.N == 1)
+        keys.zip(slice.values).sort!((a, b) => before(a.a, b.a));
+    else
+    {
+        auto indices = keys.length.iota!size_t.rcslice;
+        auto order = indices.lightScope;
+        keys.zip(order).sort!((a, b) => before(a.a, b.a));
+        if (slice.anyEmpty)
+            return slice;
+
+        // order[target] gives the original position of the data for target.
+        // Follow each cycle, marking each position as fixed after the swap.
+        auto data = slice.values.universal;
+        foreach (start; 0 .. order.length)
+        {
+            size_t target = start;
+            while (order[target] != start)
+            {
+                auto source = order[target];
+                auto left = data;
+                auto right = data;
+                left.popFrontExactly!d(target);
+                right.popFrontExactly!d(source);
+                each!swap(left.front!d, right.front!d);
+                order[target] = target;
+                target = source;
+            }
+            order[target] = target;
+        }
+    }
+    return slice;
+}
+
+version(mir_ndslice_test)
+@safe pure unittest
+{
+    import mir.ndslice.allocation : slice;
+
+    auto a = slice!(int, int, string)(2, 3);
+    a[] = [[1, 2, 3], [4, 5, 6]];
+    a.label[] = [20, 10];
+    a.label!1[] = ["C", "A", "B"];
+    a.sortByLabel!1;
+    assert(a.label!1 == ["A", "B", "C"]);
+    assert(a.label == [20, 10]);
+    assert(a.values == [[2, 3, 1], [5, 6, 4]]);
+    a.sortByLabel!0;
+    assert(a.values == [[5, 6, 4], [2, 3, 1]]);
+    assert(a.label == [10, 20]);
+    auto v = slice!(int, int)(3);
+    v.label[] = [1, 2, 1];
+    v[] = [10, 20, 11];
+    v.sortByLabel!(0, "a > b");
+    assert(v.label == [2, 1, 1]);
+    assert(v[0] == 20 && v[1] + v[2] == 21);
+    auto e = slice!(int, int)(2, 0);
+    e.label[] = [2, 1];
+    e.sortByLabel!0;
+    assert(e.label[0] == 1);
+}
+
 ///
 @safe pure version(mir_ndslice_test) unittest
 {
