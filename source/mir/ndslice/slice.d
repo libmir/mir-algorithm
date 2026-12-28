@@ -2310,7 +2310,8 @@ public:
                 structure_[0][i - F] = _lengths[i];
             foreach (i; Iota!(Slices.length, N))
                 static if (Ret.S > i - F)
-                    structure_[1][i - F] = _strides[i];
+                    // Contiguous sources compute strides instead of storing them.
+                    structure_[1][i - F] = _stride!i;
 
             return Ret(structure_, _iterator + stride);
         }
@@ -3664,6 +3665,24 @@ version(mir_ndslice_test) unittest
     assert(r[0][1] == 12);
     assert(r[1][0] == 18);
     assert(r[1][1] == 24);
+}
+
+version(mir_ndslice_test)
+@safe pure nothrow unittest
+{
+    import mir.ndslice.allocation : slice;
+
+    auto tensor = slice!int(2, 3, 4, 5);
+    auto plane = tensor[0 .. $, 1];
+    static assert(plane.kind == Canonical);
+    assert(plane.shape == [2, 4, 5]);
+    assert(plane.strides == [60, 5, 1]);
+    plane[1, 2, 3] = 42;
+    assert(tensor[1, 1, 2, 3] == 42);
+
+    auto block = tensor[0 .. $, 1 .. $];
+    assert(block.strides == [60, 20, 5, 1]);
+    assert(block[1, 0, 2, 3] == 42);
 }
 
 private enum bool isType(alias T) = false;
