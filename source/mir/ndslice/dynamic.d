@@ -455,7 +455,20 @@ private enum _transposedCode = q{
         static if (i < typeof(slice).S)
             strides_[i] = _strides[i];
     }
-    return typeof(slice)(lengths_, strides_[0 .. typeof(slice).S], slice._iterator);
+    static if (typeof(slice).L)
+    {
+        foreach (i; Iota!(Labels.length))
+            static assert(perm[i] < Labels.length,
+                "transposed: labeled dimensions must form a prefix");
+        alias Label(size_t i) = typeof(slice._labels[perm[i]]);
+        alias Ret = Slice!(Iterator, N, typeof(slice).kind, staticMap!(Label, Iota!(Labels.length)));
+        auto result = Ret(lengths_, strides_[0 .. Ret.S], slice._iterator.move);
+        foreach (i; Iota!(Ret.L))
+            result._labels[i] = slice._labels[perm[i]].move;
+        return result;
+    }
+    else
+        return typeof(slice)(lengths_, strides_[0 .. typeof(slice).S], slice._iterator);
 };
 
 package size_t[N] completeTranspose(size_t N)(size_t[] dimensions)
@@ -478,6 +491,8 @@ package size_t[N] completeTranspose(size_t N)(size_t[] dimensions)
 /++
 N-dimensional transpose operator.
 Brings selected dimensions to the first position.
+Compile-time permutations of labeled slices must keep the labeled dimensions
+together at the front. Use $(D slice.values) to discard labels explicitly.
 Params:
     slice = input slice
     Dimensions = indices of dimensions to be brought to the first position
@@ -491,7 +506,7 @@ template transposed(Dimensions...)
 {
     static if (allSatisfy!(isSize_t, Dimensions))
     ///
-    @fmamath auto transposed(Iterator, size_t N, SliceKind kind)(Slice!(Iterator, N, kind) _slice)
+    @fmamath auto transposed(Iterator, size_t N, SliceKind kind, Labels...)(Slice!(Iterator, N, kind, Labels) _slice)
     {
         import mir.algorithm.iteration: any;
         enum s = N;
@@ -552,9 +567,38 @@ auto transposed(Iterator, size_t N, SliceKind kind, size_t M)(Slice!(Iterator, N
 }
 
 ///ditto
-Slice!(Iterator, 2, Universal) transposed(Iterator, SliceKind kind)(Slice!(Iterator, 2, kind) slice)
+auto transposed(Iterator, SliceKind kind, Labels...)(Slice!(Iterator, 2, kind, Labels) slice)
 {
     return .transposed!(1, 0)(slice);
+}
+
+version(mir_ndslice_test)
+@safe pure nothrow unittest
+{
+    import mir.ndslice.allocation : slice;
+
+    auto a = slice!(int, int, string)(2, 3);
+    a.label!0[] = [10, 20];
+    a.label!1[] = ["A", "B", "C"];
+    auto t = a.transposed;
+    static assert(is(typeof(t) == Slice!(int*, 2, Universal, string*, int*)));
+    assert(t.shape == [3, 2]);
+    assert(t.strides == [1, 3]);
+    assert(t.label!0[2] == "C");
+    assert(t.label!1[1] == 20);
+    t[2, 1] = 12;
+    t.label!1[1] = 21;
+    assert(a[1, 2] == 12);
+    assert(a.label!0[1] == 21);
+    assert(t.transposed.label!0[1] == 21);
+
+    auto b = slice!(int, int, string)(2, 3, 4);
+    b.label!1[2] = "X";
+    auto u = b.transposed!1;
+    static assert(u.kind == Canonical);
+    assert(u.shape == [3, 2, 4]);
+    assert(u.label[2] == "X");
+    static assert(!__traits(compiles, b.transposed!2));
 }
 
 /// Template
