@@ -1061,7 +1061,7 @@ public:
         label(size_t d = 0)() @property const
         if (d <= L)
     {
-        return typeof(return)(_lengths[d].lightConst, _labels[d]);
+        return typeof(return)(_lengths[d].lightConst, .lightConst(_labels[d]));
     }
 
     /// ditto
@@ -1069,7 +1069,7 @@ public:
         label(size_t d = 0)() @property immutable
         if (d <= L)
     {
-        return typeof(return)(_lengths[d].lightImmutable, _labels[d]);
+        return typeof(return)(_lengths[d].lightImmutable, .lightImmutable(_labels[d]));
     }
 
     /// Strips label off the DataFrame
@@ -4176,6 +4176,29 @@ unittest
     static assert(is(R : Slice!(Iterator, 2, Contiguous), Iterator));
     // Ensure staticMap working properly
     static assert(is(R.Labels[0] == staticMap!(LightImmutableOfLightConstOf, int*)[0]));
+}
+
+version(mir_ndslice_test)
+@safe pure nothrow unittest
+{
+    import mir.ndslice.allocation : rcslice;
+    import mir.rc.array : RCI;
+
+    alias Vector = Slice!(int*, 1, Contiguous, RCI!int);
+    auto labels = rcslice!int(2);
+    labels[] = [10, 20];
+    auto data = [1, 2].sliced;
+    const readOnly = Vector(data._structure, data._iterator, labels._iterator);
+    auto keys = readOnly.label;
+    static assert(is(typeof(keys) == Slice!(RCI!(const int))));
+    static assert(!__traits(compiles, keys[0] = 1));
+
+    // The read-only view still shares the reference-counted storage.
+    labels[0] = 11;
+    assert(keys[0] == 11 && keys[1] == 20);
+
+    immutable Vector frozen = Vector.init;
+    static assert(is(typeof(frozen.label) == Slice!(RCI!(immutable int))));
 }
 
 // Additional test for fix on issue #470
