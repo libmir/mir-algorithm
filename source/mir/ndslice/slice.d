@@ -224,6 +224,8 @@ alias IteratorOf(T : Slice!(Iterator, N, kind), Iterator, size_t N, SliceKind ki
 /++
 Opt in to label-preserving indexing. Integer indices remove their dimensions.
 Intervals and omitted dimensions retain views of the corresponding labels.
+Vector indices select source labels lazily, ignoring labels on the indices.
+One such index selects a vector of rows. Multiple vectors form a Cartesian product.
 For example, $(D a.labeled[1]) shares the column labels and data of row 1.
 Ordinary $(D a[1]) and $(D a.labeled[1].values) return unlabeled rows.
 +/
@@ -246,6 +248,35 @@ private struct LabeledIndex(S)
     auto opSlice(size_t d)(size_t begin, size_t end) scope const
     {
         return source.opSlice!d(begin, end);
+    }
+
+    private enum isVectorIndex(I) = isSlice!I && I.N == 1 && isIndex!(I.DeepElement);
+
+    auto opIndex(Indices...)(Indices indices) return scope
+        if (S.isIndexedSlice!Indices && allSatisfy!(isVectorIndex, Indices))
+    {
+        import core.lifetime : move;
+        import mir.ndslice.topology : indexed, hideStride;
+
+        static if (Indices.length == 1)
+            auto data = source.values.indexed(indices[0].values);
+        else
+            auto data = source.values[indices];
+
+        // Each index vector contributes one output axis. A label iterator
+        // carries its own stride because label views are always contiguous.
+        enum count = min(S.L, Indices.length);
+        auto labelIterator(size_t axis)()
+        {
+            auto positions = indices[axis].values.hideStride;
+            return source.label!axis.indexed(positions)._iterator;
+        }
+        alias Label(size_t axis) = typeof(labelIterator!axis());
+        alias Ret = Slice!(typeof(data._iterator), data.N, data.kind, staticMap!(Label, Iota!count));
+        auto result = Ret(data._structure, data._iterator.move);
+        foreach (i; Iota!count)
+            result._labels[i] = labelIterator!i();
+        return result;
     }
 
     auto ref opIndex(Args...)(Args args) return scope
@@ -326,6 +357,38 @@ version(mir_ndslice_test)
     tensor.label!1[2] = 9;
     assert(tensor.labeled[0, 1 .. $].label[1] == 9);
     static assert(typeof(tensor.labeled[0, 1]).L == 0);
+}
+
+version(mir_ndslice_test)
+@safe pure nothrow unittest
+{
+    import mir.ndslice.allocation : slice;
+
+    auto a = slice!(int, int, string)(3, 4);
+    a.label!0[] = [10, 20, 30];
+    a.label!1[] = ["A", "B", "C", "D"];
+    a[2, 3] = 9;
+    auto rows = [2, 0, 2].sliced;
+    auto cols = [3, 1].sliced;
+    auto selectedRows = a.labeled[rows];
+    assert(selectedRows.label == [30, 10, 30]);
+    assert(selectedRows[0][3] == 9);
+    auto grid = a.labeled[rows, cols];
+    assert(grid.shape == [3, 2]);
+    assert(grid.label == [30, 10, 30]);
+    assert(grid.label!1 == ["D", "B"]);
+    grid[0, 0] = 7;
+    assert(a[2, 3] == 7 && grid[2, 0] == 7);
+    grid.label[2] = 31;
+    assert(a.label[2] == 31 && selectedRows.label[0] == 31);
+    assert(a.labeled[rows[0 .. 0]].label.empty);
+    auto labeledIndices = slice!(int, int)(2);
+    labeledIndices[] = [2, 0];
+    labeledIndices.label[] = [1, 2];
+    assert(a.labeled[labeledIndices].label == [31, 10]);
+    // Select a genuinely strided vector of indices.
+    auto positions = [2, 1, 0, 1].sliced(2, 2)[0 .. $, 0];
+    assert(a.labeled[positions].label == [31, 10]);
 }
 
 private template SkipDimension(size_t dimension, size_t index)

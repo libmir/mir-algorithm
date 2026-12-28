@@ -3256,7 +3256,7 @@ unittest {
                   [ 6, 8, 10]]);
 }
 
-private auto hideStride
+package(mir.ndslice) auto hideStride
     (Iterator, SliceKind kind)
     (Slice!(Iterator, 1, kind) slice)
 {
