@@ -16,6 +16,7 @@ $(T2 SliceKind, SliceKind of $(LREF Slice) enumeration.)
 $(T2 Universal, Alias for $(LREF .SliceKind.universal).)
 $(T2 Canonical, Alias for $(LREF .SliceKind.canonical).)
 $(T2 Contiguous, Alias for $(LREF .SliceKind.contiguous).)
+$(T2 labeled, Selects a view with the labels of the surviving dimensions.)
 $(T2 sliced, Creates a slice on top of an iterator, a pointer, or an array's pointer.)
 $(T2 slicedField, Creates a slice on top of a field, a random access range, or an array.)
 $(T2 slicedNdField, Creates a slice on top of an ndField.)
@@ -219,6 +220,113 @@ version(mir_ndslice_test) unittest
 
 /// Extracts iterator type from a $(LREF Slice).
 alias IteratorOf(T : Slice!(Iterator, N, kind), Iterator, size_t N, SliceKind kind) = Iterator;
+
+/++
+Opt in to label-preserving indexing. Integer indices remove their dimensions.
+Intervals and omitted dimensions retain views of the corresponding labels.
+For example, $(D a.labeled[1]) shares the column labels and data of row 1.
+Ordinary $(D a[1]) and $(D a.labeled[1].values) return unlabeled rows.
++/
+auto labeled(S)(S slice)
+    if (isSlice!S && S.L)
+{
+    auto view = slice[];
+    return LabeledIndex!(typeof(view))(view);
+}
+
+private struct LabeledIndex(S)
+{
+    S source;
+
+    size_t opDollar(size_t d)() scope const
+    {
+        return source.length!d;
+    }
+
+    auto opSlice(size_t d)(size_t begin, size_t end) scope const
+    {
+        return source.opSlice!d(begin, end);
+    }
+
+    auto ref opIndex(Args...)(Args args) return scope
+        if (Args.length <= S.N && allSatisfy!(templateOr!(isIndex, is_Slice), Args))
+    {
+        static if (Args.length == S.N && allSatisfy!(isIndex, Args))
+            return source[args];
+        else
+        {
+            import core.lifetime : move;
+            // Integer indices consume an axis. An omitted index keeps the whole axis.
+            enum survives(size_t axis) = axis >= Args.length || !isIndex!(Args[axis]);
+            alias axes = Filter!(survives, Iota!(S.L));
+            alias Label(size_t axis) = S.Labels[axis];
+
+            auto data = source.values[args];
+            alias Ret = Slice!(S.Iterator, data.N, data.kind, staticMap!(Label, axes));
+            auto result = Ret(data._structure, data._iterator.move);
+            foreach (dest, axis; axes)
+            {
+                static if (axis < Args.length)
+                    result._labels[dest] = source.label!axis[args[axis]]._iterator;
+                else
+                    result._labels[dest] = source._labels[axis];
+            }
+            return result;
+        }
+    }
+}
+
+version(mir_ndslice_test)
+@safe pure nothrow unittest
+{
+    import mir.ndslice.allocation : slice;
+
+    static void consume(Slice!(double*, 1, Contiguous) row) @safe pure nothrow @nogc
+    {
+        row[0] = 42;
+    }
+
+    auto matrix = slice!(double, int, string)(3, 4);
+    matrix.label!0[] = [10, 20, 30];
+    matrix.label!1[] = ["A", "B", "C", "D"];
+    consume(matrix[0]);
+    assert(matrix[0, 0] == 42);
+    static assert(is(typeof(matrix[0]) == typeof(matrix).Element!0));
+    static assert(is(typeof(matrix[0]) == typeof(matrix.front)));
+    static assert(is(typeof(matrix[0]) == typeof(matrix.back)));
+    assert(matrix.labeled[0, 0] == 42);
+    assert(matrix.labeled[].label[0] == 10);
+
+    auto row = matrix.labeled[1];
+    static assert(is(typeof(row) == Slice!(double*, 1, Contiguous, string*)));
+    assert(row.label[2] == "C");
+    consume(row.values);
+    assert(matrix[1, 0] == 42);
+
+    auto column = matrix.labeled[0 .. $, 2];
+    static assert(column.kind == Universal);
+    assert(column.label[1] == 20);
+
+    auto block = matrix.labeled[1 .. $, 1 .. 3];
+    assert(block.shape == [2, 2]);
+    assert(block.strides == [4, 1]);
+    assert(block.label == [20, 30]);
+    assert(block.label!1 == ["B", "C"]);
+    block.label[0] = 21;
+    block[0, 1] = 12;
+    assert(matrix.label[1] == 21 && matrix[1, 2] == 12);
+    assert(block.labeled[1, 1 .. $].label[0] == "C");
+    assert(matrix.labeled[$ .. $].label.empty);
+    const readOnly = matrix;
+    static assert(is(typeof(readOnly.labeled[0].label[0]) == const(string)));
+    immutable typeof(matrix) frozen = typeof(matrix).init;
+    static assert(is(typeof(frozen.labeled[0].label[0]) == immutable(string)));
+
+    auto tensor = slice!(int, int, long)(2, 3, 4);
+    tensor.label!1[2] = 9;
+    assert(tensor.labeled[0, 1 .. $].label[1] == 9);
+    static assert(typeof(tensor.labeled[0, 1]).L == 0);
+}
 
 private template SkipDimension(size_t dimension, size_t index)
 {
