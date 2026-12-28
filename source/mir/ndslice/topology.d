@@ -3750,23 +3750,25 @@ Takes a field `source` and a slice `indices`, and creates a view of source as if
 `indices` may include only a subset of the elements of `source` and may also repeat elements.
 
 Params:
-    source = a filed, source of data. `source` must be an array or a pointer, or have `opIndex` primitive. Full random access range API is not required.
+    source = a field, source of data. `source` must be an array or a pointer, or have `opIndex` primitive. Full random access range API is not required.
     indices = a slice, source of indices.
 Returns:
-    n-dimensional slice with the same kind, shape and strides.
+    A view with the kind, shape, strides and labels of the indices.
+    The labels describe output positions, including for arbitrary point selections.
 
 See_also: `indexed` is similar to $(LREF vmap), but a field (`[]`) is used instead of a function (`()`), and order of arguments is reversed.
 +/
-Slice!(IndexIterator!(Iterator, Field), N, kind)
-    indexed(Field, Iterator, size_t N, SliceKind kind)
-    (Field source, Slice!(Iterator, N, kind) indices)
+Slice!(IndexIterator!(Iterator, Field), N, kind, Labels)
+    indexed(Field, Iterator, size_t N, SliceKind kind, Labels...)
+    (Field source, Slice!(Iterator, N, kind, Labels) indices)
 {
     import core.lifetime: move;
     return typeof(return)(
             indices._structure,
             IndexIterator!(Iterator, Field)(
                 indices._iterator.move,
-                source));
+                source),
+            indices._labels);
 }
 
 /// ditto
@@ -3780,6 +3782,39 @@ auto indexed(Field, S)(Field source, S indices)
     if (hasAsSlice!S)
 {
     return indexed(source, indices.asSlice);
+}
+
+version(mir_ndslice_test)
+@safe pure nothrow unittest
+{
+    import mir.ndslice.allocation : slice;
+
+    auto source = slice!(int, int)(3);
+    source[] = [1, 2, 3];
+    source.label[] = [10, 20, 30];
+    auto indices = slice!(int, string)(3);
+    indices[] = [2, 0, 2];
+    indices.label[] = ["a", "b", "c"];
+    auto view = source.indexed(indices);
+    assert(view.values == [3, 1, 3]);
+    assert(view.label[0] == "a");
+    view.label[1] = "x";
+    assert(indices.label[1] == "x");
+    view[0] = 4;
+    assert(source[2] == 4 && view[2] == 4);
+    assert(source[indices].label[1] == "x");
+
+    source[indices] = 6;
+    assert(source[0] == 6 && source[2] == 6);
+    assert(source.label[0] == 10 && indices.label[0] == "a");
+
+    auto matrix = slice!int(2, 2);
+    auto points = slice!(size_t[2], int)(1);
+    points[0] = [1, 0];
+    points.label[0] = 42;
+    auto selected = matrix.indexed(points);
+    selected[0] = 5;
+    assert(selected.label[0] == 42 && matrix[1, 0] == 5);
 }
 
 ///
