@@ -1634,12 +1634,15 @@ See_also:
 template minmaxIndex(alias pred = "a < b")
 {
     import mir.functional: naryFun;
-    static if (__traits(isSame, naryFun!pred, pred))
+    static if (!__traits(isSame, naryFun!pred, pred))
+        alias minmaxIndex = .minmaxIndex!(naryFun!pred);
+    else:
+
     /++
     Params:
         slice = ndslice.
     Returns:
-        Subslice with minimal (maximal) `first` element.
+        Indices of the minimum and maximum elements.
     +/
     @fmamath size_t[N][2] minmaxIndex(Iterator, size_t N, SliceKind kind)(Slice!(Iterator, N, kind) slice)
     {
@@ -1664,8 +1667,13 @@ template minmaxIndex(alias pred = "a < b")
         }
         return pret;
     }
-    else
-        alias minmaxIndex = .minmaxIndex!(naryFun!pred);
+
+    /// ditto
+    @fmamath auto minmaxIndex(Iterator, size_t N, SliceKind kind, Label, Labels...)
+        (Slice!(Iterator, N, kind, Label, Labels) slice)
+    {
+        return minmaxIndex(slice.values);
+    }
 }
 
 ///
@@ -1777,7 +1785,10 @@ See_also:
 template minIndex(alias pred = "a < b")
 {
     import mir.functional: naryFun;
-    static if (__traits(isSame, naryFun!pred, pred))
+    static if (!__traits(isSame, naryFun!pred, pred))
+        alias minIndex = .minIndex!(naryFun!pred);
+    else:
+
     /++
     Params:
         slice = ndslice.
@@ -1799,8 +1810,13 @@ template minIndex(alias pred = "a < b")
         }
         return ret;
     }
-    else
-        alias minIndex = .minIndex!(naryFun!pred);
+
+    /// ditto
+    @fmamath auto minIndex(Iterator, size_t N, SliceKind kind, Label, Labels...)
+        (Slice!(Iterator, N, kind, Label, Labels) slice)
+    {
+        return minIndex(slice.values);
+    }
 }
 
 /// ditto
@@ -4450,7 +4466,10 @@ See_also:
 template minElement(alias pred = "a < b")
 {
     import mir.functional: naryFun;
-    static if (__traits(isSame, naryFun!pred, pred))
+    static if (!__traits(isSame, naryFun!pred, pred))
+        alias minElement = .minElement!(naryFun!pred);
+    else:
+
     /++
     Params:
         slice = ndslice.
@@ -4461,8 +4480,13 @@ template minElement(alias pred = "a < b")
     {
         return slice[slice.minIndex!pred];
     }
-    else
-        alias minElement = .minElement!(naryFun!pred);
+
+    /// ditto
+    @fmamath auto minElement(Iterator, size_t N, SliceKind kind, Label, Labels...)
+        (Slice!(Iterator, N, kind, Label, Labels) slice)
+    {
+        return minElement(slice.values);
+    }
 }
 
 /// ditto
@@ -4470,6 +4494,23 @@ template maxElement(alias pred = "a < b")
 {
     import mir.functional: naryFun, reverseArgs;
     alias maxElement = minElement!(reverseArgs!(naryFun!pred));
+}
+
+version(mir_ndslice_test)
+@safe pure nothrow unittest
+{
+    import mir.ndslice.allocation : slice;
+
+    auto a = slice!(int, int, string)(2, 3);
+    a[] = [[1, -5, 2], [9, 4, 3]];
+    assert(a.minElement == -5);
+    assert(a.maxElement == 9);
+    assert(a.minIndex == [0, 1]);
+    assert(a.maxIndex == [1, 0]);
+    assert(a.minmaxIndex == a.values.minmaxIndex);
+    assert(a.minElement!"a > b" == 9);
+    auto v = slice!(int, int)(0);
+    assert(v.minIndex == [size_t.max]);
 }
 
 ///
