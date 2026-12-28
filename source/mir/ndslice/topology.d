@@ -23,6 +23,7 @@ $(T2 dropBorders, Drops borders for all dimensions.)
 $(T2 reshape, New slice view with changed dimensions)
 $(T2 squeeze, New slice view of an n-dimensional slice with dimension removed)
 $(T2 unsqueeze, New slice view of an n-dimensional slice with a dimension added)
+$(T2 withLabels, Attach or replace label vectors on leading dimensions.)
 $(T2 windows, n-dimensional slice of n-dimensional overlapping windows. If the slice has two dimensions, it is a sliding window.)
 
 )
@@ -485,6 +486,67 @@ version(mir_ndslice_test) unittest
         Slice!(double*, 2, Contiguous, int*, string*)));
     assert(assmcontdf.label!0[0] == 1);
     assert(assmcontdf.label!1[1] == "Label2");
+}
+
+/++
+Attach or replace the leading dimensions' labels without copying elements.
+Each vector must match the length of its dimension. Data and labels share
+the original storage and retain their iterators' ownership requirements.
+Use $(D slice.values) to strip all labels, or the $(D label!d) setter
+to replace one label vector of the same type.
++/
+auto withLabels(S, Vectors...)(S slice, Vectors labels)
+    if (isSlice!S && Vectors.length && Vectors.length <= S.N &&
+        allSatisfy!(isLabelVector, Vectors))
+{
+    import core.lifetime : move;
+    alias Label(V) = typeof(V.init.values.hideStride._iterator);
+    auto data = slice.values;
+    alias Ret = Slice!(typeof(data._iterator), S.N, S.kind, staticMap!(Label, Vectors));
+    auto result = Ret(data._structure, data._iterator.move);
+    foreach (i, ref vector; labels)
+    {
+        assert(vector.length == slice.length!i, "ndslice: labels dimension mismatch");
+        result._labels[i] = vector.values.hideStride._iterator;
+    }
+    return result;
+}
+
+private enum isLabelVector(V) = isSlice!V && V.N == 1;
+
+version(mir_ndslice_test)
+@safe pure nothrow unittest
+{
+    import mir.ndslice.allocation : slice, rcslice;
+
+    auto matrix = slice!double(2, 3);
+    auto rows = [10, 20].sliced;
+    auto cols = ["A", "B", "C"].sliced;
+    auto view = matrix.withLabels(rows, cols);
+    static assert(is(typeof(view) == Slice!(double*, 2, Contiguous, int*, string*)));
+    view[1, 2] = 7;
+    view.label[1] = 21;
+    assert(matrix[1, 2] == 7 && rows[1] == 21);
+    auto replaced = view.withLabels(cols[0 .. 2]);
+    static assert(replaced.L == 1);
+    assert(replaced.label[1] == "B");
+    assert(view.label[1] == 21);
+    assert(replaced.values[1, 2] == 7);
+
+    // The two row labels are separated by matrix stride of two.
+    auto stridedRows = [10, 0, 20, 0].sliced(2, 2)[0 .. $, 0];
+    auto stridedView = matrix.universal.withLabels(stridedRows, cols);
+    assert(stridedView.strides == matrix.strides);
+    assert(stridedView.label == [10, 20]);
+    stridedView.label[1] = 22;
+    assert(stridedRows[1] == 22);
+
+    auto rc = rcslice!int(2);
+    auto rcView = matrix.withLabels(rc);
+    rcView.label[0] = 3;
+    assert(rc[0] == 3);
+    static assert(!__traits(compiles, matrix.withLabels(rows, cols, rows)));
+    static assert(!__traits(compiles, matrix.withLabels(matrix)));
 }
 
 /++
