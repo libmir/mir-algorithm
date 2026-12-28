@@ -70,7 +70,7 @@ Allocates an n-dimensional reference-counted (thread-safe) slice.
 Params:
     lengths = List of lengths for each dimension.
     init = Value to initialize with (optional).
-    slice = Slice to copy shape and data from (optional).
+    slice = Slice to copy shape and data from (optional). Label storage is shared.
 Returns:
     n-dimensional slice
 +/
@@ -89,6 +89,16 @@ Slice!(RCI!T, N)
     auto ret = (()@trusted => mininitRcslice!T(lengths))();
     ret.lightScope.field[] = init;
     return ret;
+}
+
+/// ditto
+auto rcslice(Iterator, size_t N, SliceKind kind, Label, Labels...)
+    (Slice!(Iterator, N, kind, Label, Labels) slice)
+{
+    import core.lifetime : move;
+    auto data = .rcslice(slice.values);
+    return Slice!(typeof(data._iterator), N, Contiguous, Label, Labels)
+        (data._structure, data._iterator.move, slice._labels);
 }
 
 /// ditto
@@ -385,7 +395,16 @@ Slice!(T*, N)
     return .slice!T(lengths, init);
 }
 
-// TODO: make it a dataframe compatible. This function performs copy.
+/// Copies the elements into GC storage and shares the original label iterators.
+auto slice(Iterator, size_t N, SliceKind kind, Label, Labels...)
+    (Slice!(Iterator, N, kind, Label, Labels) slice)
+{
+    import core.lifetime : move;
+    auto data = .slice(slice.values);
+    return Slice!(typeof(data._iterator), N, Contiguous, Label, Labels)
+        (data._structure, data._iterator.move, slice._labels);
+}
+
 /// ditto
 auto slice(Iterator, size_t N, SliceKind kind)(Slice!(Iterator, N, kind) slice)
 {
@@ -407,6 +426,36 @@ auto slice(Iterator, size_t N, SliceKind kind)(Slice!(Iterator, N, kind) slice)
 
         return (() @trusted => cast(Slice!(E*, N)) result)();
     }
+}
+
+version(mir_ndslice_test)
+@safe pure nothrow unittest
+{
+    import mir.ndslice.topology : universal;
+
+    auto source = slice!(int, int, string)(2, 3).universal;
+    source[1, 2] = 6;
+    source.label!0[] = [10, 20];
+    source.label!1[] = ["A", "B", "C"];
+    auto gcCopy = source.slice;
+    auto rcCopy = source.rcslice;
+    static assert(gcCopy.kind == Contiguous && rcCopy.kind == Contiguous);
+    assert(gcCopy.shape == source.shape && rcCopy.shape == source.shape);
+    assert(gcCopy[1, 2] == 6 && rcCopy[1, 2] == 6);
+    gcCopy[1, 2] = 7;
+    rcCopy[1, 2] = 8;
+    assert(source[1, 2] == 6 && gcCopy[1, 2] == 7);
+    assert(rcCopy[1, 2] == 8);
+
+    // Data is independent, but both copies share the source labels.
+    gcCopy.label!0[1] = 21;
+    rcCopy.label!1[2] = "D";
+    assert(source.label!0[1] == 21 && rcCopy.label!0[1] == 21);
+    assert(source.label!1[2] == "D" && gcCopy.label!1[2] == "D");
+
+    auto empty = slice!(int, int)(2, 0);
+    assert(empty.slice.label.length == 2);
+    assert(empty.rcslice.label.length == 2);
 }
 
 ///
