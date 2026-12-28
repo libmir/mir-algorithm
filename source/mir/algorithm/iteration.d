@@ -626,12 +626,36 @@ package(mir) template allFlattened(args...)
         @fmamath @property allFlattenedMod()()
         {
             import mir.ndslice.topology: flattened;
-            return flattened(arg);
+            static if (isSlice!(typeof(arg)) && typeof(arg).L)
+                return flattened(arg.values);
+            else
+                return flattened(arg);
         }
         alias allFlattened = AliasSeq!(allFlattenedMod, allFlattened!(args[1..$]));
     }
     else
         alias allFlattened = AliasSeq!();
+}
+
+version(mir_ndslice_test)
+@safe pure nothrow unittest
+{
+    import mir.algorithm.iteration : all, any, each, reduce, count;
+    import mir.ndslice.allocation : slice;
+
+    auto a = slice!(int, int, string)(2, 3);
+    a[] = [[1, 2, 3], [4, 5, 6]];
+    a.label[] = [10, 20];
+    assert(a.all!(x => x > 0));
+    assert(a.any!(x => x == 4));
+    a.each!"a += 1";
+    assert(reduce!"a + b"(0, a) == 27);
+    assert(a.count!(x => x > 4) == 3);
+    assert(a[1, 2] == 7);
+    assert(a.label[1] == 20);
+    assert(all!"a == b"(a, a.values));
+    const c = a;
+    assert(c.all!(x => x > 1));
 }
 
 private template areAllContiguousSlices(Slices...)
