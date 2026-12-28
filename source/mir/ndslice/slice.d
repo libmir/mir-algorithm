@@ -1042,14 +1042,14 @@ public:
     /// Label for the dimensions 'd'. By default returns the row label.
     Slice!(Labels[d])
         label(size_t d = 0)() @property
-        if (d <= L)
+        if (d < L)
     {
         return typeof(return)(_lengths[d], _labels[d]);
     }
 
     /// ditto
     void label(size_t d = 0)(Slice!(Labels[d]) rhs) @property
-        if (d <= L)
+        if (d < L)
     {
         import core.lifetime: move;
         assert(rhs.length == _lengths[d], "ndslice: labels dimension mismatch");
@@ -1059,7 +1059,7 @@ public:
     /// ditto
     Slice!(LightConstOf!(Labels[d]))
         label(size_t d = 0)() @property const
-        if (d <= L)
+        if (d < L)
     {
         return typeof(return)(_lengths[d].lightConst, _labels[d]);
     }
@@ -1067,7 +1067,7 @@ public:
     /// ditto
     Slice!(LightImmutableOf!(Labels[d]))
         label(size_t d = 0)() @property immutable
-        if (d <= L)
+        if (d < L)
     {
         return typeof(return)(_lengths[d].lightImmutable, _labels[d]);
     }
@@ -4158,6 +4158,27 @@ unittest
     auto row = matrix[2];
     row[3] = 6;
     assert(matrix[2, 3] == 6); // D & C index order
+}
+
+version(mir_ndslice_test)
+@safe pure nothrow @nogc unittest
+{
+    Slice!(int*, 2) plain;
+    Slice!(int*, 2, Contiguous, int*) rows;
+    Slice!(int*, 2, Contiguous, int*, long*) both;
+    const rowView = rows;
+    immutable typeof(both) frozen = typeof(both).init;
+
+    static assert(!__traits(compiles, plain.label!0()));
+    static assert(!__traits(compiles, plain.label!0(rows.label)));
+
+    static assert(__traits(compiles, rows.label!0(both.label)));
+    static assert(!__traits(compiles, rows.label!1(both.label)));
+    static assert(!__traits(compiles, rowView.label!1()));
+
+    static assert(is(typeof(frozen.label!1()) == Slice!(immutable(long)*)));
+    static assert(!__traits(compiles, frozen.label!2()));
+    static assert(!__traits(compiles, both.label!2()));
 }
 
 // Test fix to issue #470
