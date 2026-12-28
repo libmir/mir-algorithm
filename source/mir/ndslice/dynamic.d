@@ -810,11 +810,35 @@ Params:
 Returns:
     n-dimensional slice
 +/
-auto strided(Iterator, size_t N, SliceKind kind)(Slice!(Iterator, N, kind) slice, ptrdiff_t factor)
+auto strided(Iterator, size_t N, SliceKind kind, Labels...)(Slice!(Iterator, N, kind, Labels) slice, ptrdiff_t factor)
 {
     import core.lifetime: move;
     import std.meta: Repeat;
     return move(slice).strided!(Iota!N)(Repeat!(N, factor));
+}
+
+version(mir_ndslice_test)
+@safe pure nothrow unittest
+{
+    import mir.ndslice.allocation : slice;
+
+    auto matrix = slice!(int, int, string)(3, 4);
+    matrix.label[] = [10, 20, 30];
+    matrix.label!1[] = ["A", "B", "C", "D"];
+    matrix[2, 3] = 7;
+    auto view = matrix.strided!(0, 1)(2, 3);
+    assert(view.label == [10, 30]);
+    assert(view.label!1 == ["A", "D"]);
+    assert(view[1, 1] == 7);
+    view.label!1[1] = "X";
+    assert(matrix.label!1[3] == "X");
+    auto rowLabeled = slice!(int, int)(2, 3);
+    rowLabeled.label[] = [1, 2];
+    assert(rowLabeled.strided!1(2).label == [1, 2]);
+    auto repeated = matrix.strided!(1, 1)(2, 2);
+    assert(repeated.label!1 == ["A"]);
+    assert(repeated.length!1 == repeated.label!1.length);
+    assert(matrix.strided(2).label[0] == 10);
 }
 
 ///
@@ -831,7 +855,10 @@ auto strided(Iterator, size_t N, SliceKind kind)(Slice!(Iterator, N, kind) slice
 template strided(Dimensions...)
     if (Dimensions.length)
 {
-    static if (allSatisfy!(isSize_t, Dimensions))
+    static if (!allSatisfy!(isSize_t, Dimensions))
+        alias strided = .strided!(staticMap!(toSize_t, Dimensions));
+    else:
+
     /++
     Params:
         _slice = input slice
@@ -865,8 +892,38 @@ template strided(Dimensions...)
         }
         return slice;
     }
-    else
-        alias strided = .strided!(staticMap!(toSize_t, Dimensions));
+
+    /// ditto
+    @fmamath auto strided(Iterator, size_t N, SliceKind kind, Label, Labels...)
+        (Slice!(Iterator, N, kind, Label, Labels) _slice, Repeat!(Dimensions.length, ptrdiff_t) factors)
+    {
+        import core.lifetime : move;
+        import mir.ndslice.iterator : StrideIterator;
+        import mir.ndslice.topology : universal;
+
+        auto labelIterator(size_t axis)()
+        {
+            static if (staticIndexOf!(axis, Dimensions) == -1)
+                return _slice._labels[axis];
+            else
+            {
+                // Apply repeated factors in order, just as for the data.
+                auto label = _slice.label!axis.universal;
+                foreach (i, dimension; Dimensions)
+                    static if (dimension == axis)
+                        label = .strided!0(label, factors[i]);
+                return StrideIterator!(typeof(label._iterator))(label._strides[0], label._iterator.move);
+            }
+        }
+
+        auto data = strided(_slice.values, factors);
+        alias LabelAt(size_t axis) = typeof(labelIterator!axis());
+        alias Result = Slice!(Iterator, N, data.kind, staticMap!(LabelAt, Iota!(_slice.L)));
+        auto result = Result(data._structure, data._iterator.move);
+        foreach (axis; Iota!(_slice.L))
+            result._labels[axis] = labelIterator!axis();
+        return result;
+    }
 }
 
 ///ditto
