@@ -2296,14 +2296,55 @@ auto stride(T)(T withAsSlice, ptrdiff_t factor)
     assert(slice.stride == str); // default compile time factor is 2
 }
 
+version(mir_ndslice_test)
+@safe pure nothrow unittest
+{
+    import mir.ndslice.allocation : slice;
+
+    auto a = slice!(int, int, string)(2, 3);
+    a.label!0[] = [10, 20];
+    a.label!1[] = ["A", "B", "C"];
+    a[1, 2] = 6;
+    auto b = a.retro;
+    static assert(is(typeof(b.retro) == typeof(a)));
+    assert(b[0, 0] == 6);
+    assert(b.label!0 == [20, 10]);
+    assert(b.label!1 == ["C", "B", "A"]);
+    b.label!1[0] = "X";
+    b[0, 0] = 7;
+    assert(a[1, 2] == 7 && a.label!1[2] == "X");
+    assert(b.retro.label!1 == a.label!1);
+    auto u = a.universal.retro;
+    assert(u[0, 0] == 7 && u.label!1[0] == "X");
+    auto p = slice!(int, int)(2, 0);
+    p.label[] = [1, 2];
+    assert(p.retro.label == [2, 1]);
+}
+
 /++
 Reverses order of iteration for all dimensions.
+For labeled slices, each label is also a lazy reversed view.
 Params:
     slice = slice, range, or array.
 Returns:
     Slice/range with reversed order of iteration for all dimensions.
 See_also: $(SUBREF dynamic, reversed), $(SUBREF dynamic, allReversed).
 +/
+auto retro
+    (Iterator, size_t N, SliceKind kind, Label, Labels...)
+    (Slice!(Iterator, N, kind, Label, Labels) slice)
+{
+    import core.lifetime : move;
+    auto data = slice.values.retro;
+    alias Reversed(L) = typeof(Slice!L.init.retro._iterator);
+    alias Ret = Slice!(typeof(data._iterator), N, typeof(data).kind, staticMap!(Reversed, Label, Labels));
+    auto result = Ret(data._structure, data._iterator.move);
+    foreach (i; Iota!(Ret.L))
+        result._labels[i] = slice.label!i.retro._iterator;
+    return result;
+}
+
+/// ditto
 auto retro
     (Iterator, size_t N, SliceKind kind)
     (Slice!(Iterator, N, kind) slice)
