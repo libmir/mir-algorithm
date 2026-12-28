@@ -153,6 +153,26 @@ version(mir_ndslice_test) unittest
     assert(!u.normalizeStructure);
 }
 
+version(mir_ndslice_test)
+@safe pure nothrow unittest
+{
+    import mir.ndslice.allocation : slice;
+    auto a = slice!(int, int, string)(2, 3, 4);
+    a.label[] = [10, 20];
+    a.label!1[] = ["A", "B", "C"];
+    a[1, 2, 3] = 7;
+    auto b = a.swapped!(0, 1);
+    static assert(is(typeof(b) == Slice!(int*, 3, Canonical, string*, int*)));
+    assert(b.label[2] == "C" && b.label!1[1] == 20);
+    assert(b[2, 1, 3] == 7);
+    b.label[2] = "X";
+    assert(a.label!1[2] == "X");
+    static assert(!__traits(compiles, a.swapped!(0, 2)));
+    auto p = slice!(int, int)(2, 3, 4);
+    p.label[0] = 1;
+    assert(p.swapped!(1, 2).label[0] == 1);
+}
+
 private enum _swappedCode = q{
     with (slice)
     {
@@ -180,6 +200,23 @@ See_also: $(LREF everted), $(LREF transposed)
 template swapped(size_t dimensionA, size_t dimensionB)
 {
     ///
+    @fmamath auto swapped(Iterator, size_t N, SliceKind kind, Label, Labels...)
+        (Slice!(Iterator, N, kind, Label, Labels) _slice)
+    {
+        import core.lifetime : move;
+        static assert((dimensionA < _slice.L) == (dimensionB < _slice.L),
+            "swapped: labeled dimensions must form a prefix");
+        enum axis(size_t i) = i == dimensionA ? dimensionB : i == dimensionB ? dimensionA : i;
+        alias AxisLabel(size_t i) = typeof(_slice._labels[axis!i]);
+        auto data = swapped(_slice.values);
+        alias Types = staticMap!(AxisLabel, Iota!(_slice.L));
+        auto result = Slice!(Iterator, N, data.kind, Types)(data._structure, data._iterator.move);
+        foreach (i; Iota!(_slice.L))
+            result._labels[i] = _slice._labels[axis!i].move;
+        return result;
+    }
+
+    /// ditto
     @fmamath auto swapped(Iterator, size_t N, SliceKind kind)(Slice!(Iterator, N, kind) _slice)
     {
         static if (kind == Universal || kind == Canonical && dimensionA + 1 < N && dimensionB + 1 < N)
