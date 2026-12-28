@@ -662,7 +662,10 @@ Returns:
 template reversed(Dimensions...)
     if (Dimensions.length)
 {
-    static if (allSatisfy!(isSize_t, Dimensions))
+    static if (!allSatisfy!(isSize_t, Dimensions))
+        alias reversed = .reversed!(staticMap!(toSize_t, Dimensions));
+    else:
+
     ///
     @fmamath auto reversed(Iterator, size_t N, SliceKind kind)(Slice!(Iterator, N, kind) _slice) @trusted
     {
@@ -691,8 +694,40 @@ template reversed(Dimensions...)
         }
         return slice;
     }
-    else
-        alias reversed = .reversed!(staticMap!(toSize_t, Dimensions));
+
+    /// ditto
+    @fmamath auto reversed(Iterator, size_t N, SliceKind kind, Label, Labels...)
+        (Slice!(Iterator, N, kind, Label, Labels) _slice)
+    {
+        import core.lifetime : move;
+        import mir.ndslice.topology : retro;
+
+        // Reversing an axis twice cancels out, including for the label type.
+        static bool isReversed(size_t axis)
+        {
+            bool reverse;
+            foreach (dimension; Dimensions)
+                if (axis == dimension)
+                    reverse = !reverse;
+            return reverse;
+        }
+
+        auto labelIterator(size_t axis)()
+        {
+            static if (isReversed(axis))
+                return _slice.label!axis.retro._iterator;
+            else
+                return _slice._labels[axis];
+        }
+
+        auto data = reversed(_slice.values);
+        alias LabelAt(size_t axis) = typeof(labelIterator!axis());
+        alias Result = Slice!(Iterator, N, data.kind, staticMap!(LabelAt, Iota!(_slice.L)));
+        auto result = Result(data._structure, data._iterator.move);
+        foreach (axis; Iota!(_slice.L))
+            result._labels[axis] = labelIterator!axis();
+        return result;
+    }
 }
 
 ///ditto
@@ -713,9 +748,31 @@ Slice!(Iterator, N, Universal) reversed(Iterator, size_t N, SliceKind kind, size
 }
 
 /// ditto
-auto reversed(Iterator, size_t N, SliceKind kind)(Slice!(Iterator, N, kind) slice)
+auto reversed(Iterator, size_t N, SliceKind kind, Labels...)(Slice!(Iterator, N, kind, Labels) slice)
 {
     return .reversed!0(slice);
+}
+
+version(mir_ndslice_test)
+@safe pure nothrow unittest
+{
+    import mir.ndslice.allocation : slice;
+
+    auto matrix = slice!(int, int, string)(3, 4);
+    matrix.label[] = [10, 20, 30];
+    matrix.label!1[] = ["A", "B", "C", "D"];
+    matrix[2, 3] = 7;
+    auto view = matrix.reversed!(0, 1);
+    assert(view.label == [30, 20, 10]);
+    assert(view.label!1 == ["D", "C", "B", "A"]);
+    assert(view[0, 0] == 7);
+    view.label!1[0] = "X";
+    assert(matrix.label!1[3] == "X");
+    auto rowLabeled = slice!(int, int)(2, 3);
+    rowLabeled.label[] = [1, 2];
+    assert(rowLabeled.reversed!1.label == [1, 2]);
+    assert(matrix.reversed!(0, 0).label == matrix.label);
+    assert(matrix.reversed.label[0] == 30);
 }
 
 ///
