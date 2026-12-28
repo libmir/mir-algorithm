@@ -371,6 +371,34 @@ version(mir_ndslice_test)
     assert(dataframe.label!1[2] == "Balance");
 }
 
+/// Assigning zipped values stores tuples. Use a separate map parameter for each field.
+version(mir_ndslice_test)
+@safe pure unittest
+{
+    import mir.date : Date;
+    import mir.functional : Tuple;
+    import mir.ndslice.allocation : slice;
+    import mir.ndslice.topology : zip, unzip, map;
+
+    auto frame = slice!(double, Tuple!(Date, string), string)(2, 3);
+    auto dates = [Date(2019, 1, 24), Date(2019, 2, 2)];
+    auto colors = ["red", "blue"];
+    auto pairs = zip(dates, colors);
+    frame.label[] = pairs;
+
+    // unzip operates on the original zipped view.
+    assert(pairs.unzip!'a'[1] == dates[1]);
+    assert(frame.label[1][0] == dates[1]);
+    assert(frame.label[0].b == "red");
+    colors[0] = "green";
+    assert(frame.label[0].b == "red");
+    // map expands each stored tuple into two arguments.
+    auto storedDates = frame.label.map!((date, color) => date);
+    assert(storedDates[1] == dates[1]);
+    const readOnly = frame;
+    assert(readOnly.label[0][1] == "red");
+}
+
 /++
 GC-Allocates an n-dimensional slice.
 Params:
