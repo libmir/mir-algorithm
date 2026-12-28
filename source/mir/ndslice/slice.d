@@ -84,24 +84,27 @@ version(mir_ndslice_test) unittest
 }
 
 /++
-Reurns:
-    Ndslice view in the same data.
+Returns:
+    A view of the same data. Slice inputs keep their labels.
 See_also: $(LREF isConvertibleToSlice).
 +/
-auto toSlice(Iterator, size_t N, SliceKind kind)(Slice!(Iterator, N, kind) val)
+auto toSlice(Iterator, size_t N, SliceKind kind, Labels...)
+    (Slice!(Iterator, N, kind, Labels) val)
 {
     import core.lifetime: move;
     return val.move;
 }
 
 /// ditto
-auto toSlice(Iterator, size_t N, SliceKind kind)(const Slice!(Iterator, N, kind) val)
+auto toSlice(Iterator, size_t N, SliceKind kind, Labels...)
+    (const Slice!(Iterator, N, kind, Labels) val)
 {
     return val[];
 }
 
 /// ditto
-auto toSlice(Iterator, size_t N, SliceKind kind)(immutable Slice!(Iterator, N, kind) val)
+auto toSlice(Iterator, size_t N, SliceKind kind, Labels...)
+    (immutable Slice!(Iterator, N, kind, Labels) val)
 {
     return val[];
 }
@@ -127,6 +130,32 @@ auto toSlice(T)(ref T val)
     if (hasAsSlice!T)
 {
     return val.asSlice;
+}
+
+version(mir_ndslice_test)
+@safe pure nothrow unittest
+{
+    import mir.ndslice.allocation : slice;
+    import mir.ndslice.traits : isMatrix, isContiguousMatrix;
+
+    auto matrix = slice!(double, int, string)(2, 3);
+    alias Matrix = typeof(matrix);
+    static assert(isSlice!Matrix && isConvertibleToSlice!Matrix);
+    static assert(isMatrix!Matrix && isContiguousMatrix!Matrix);
+
+    auto view = matrix.toSlice;
+    static assert(is(typeof(view) == Matrix));
+    view[1, 2] = 42;
+    view.label!1[2] = "C";
+    assert(matrix[1, 2] == 42);
+    assert(matrix.label!1[2] == "C");
+
+    const readOnly = matrix;
+    static assert(is(typeof(readOnly.toSlice) == typeof(readOnly.lightConst)));
+    assert(readOnly.toSlice.label!1[2] == "C");
+    immutable Matrix frozen = Matrix.init;
+    static assert(is(typeof(frozen.toSlice) == typeof(frozen.lightImmutable)));
+    static assert(is(typeof(matrix.values.toSlice) == typeof(matrix.values)));
 }
 
 ///
